@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>ZEN GARDEN - AUDIO RITUAL</title>
+    <style>
+        body { margin: 0; background: #050510; color: #fff; font-family: 'Segoe UI', sans-serif; overflow: hidden; user-select: none; }
+        #splash-screen, #home-screen, #cinema-screen {
+            position: absolute; width: 100%; height: 100%; display: flex; 
+            flex-direction: column; align-items: center; justify-content: center;
+            z-index: 100; background: #050510; transition: opacity 0.8s ease;
+        }
+        #cinema-screen { z-index: 200; display: none; background: #000; }
+        .cinema-text { font-size: 30px; letter-spacing: 5px; text-transform: uppercase; animation: fadeSlide 3s forwards; }
+        @keyframes fadeSlide { 0% { opacity:0; transform: translateY(20px); } 50% { opacity:1; } 100% { opacity:0; transform: translateY(-20px); } }
+        #logo { font-size: 60px; font-weight: 900; letter-spacing: 10px; text-shadow: 0 0 20px #00d4ff; animation: pulse 1.5s infinite alternate; }
+        @keyframes pulse { from { opacity: 0.3; transform: scale(0.95); } to { opacity: 1; transform: scale(1.05); } }
+        .btn-start { padding: 15px 40px; font-size: 20px; background: transparent; color: #00d4ff; border: 2px solid #00d4ff; cursor: pointer; border-radius: 30px; transition: 0.3s; }
+        .btn-start:hover { background: #00d4ff; color: #050510; box-shadow: 0 0 20px #00d4ff; }
+        #prestige-panel { display: none; position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); z-index: 20; text-align: center; opacity: 0; transition: opacity 2s ease; }
+        .btn-prestige { padding: 12px 30px; font-size: 18px; background: #ffcc00; color: #000; border: none; cursor: pointer; border-radius: 25px; font-weight: bold; box-shadow: 0 0 15px #ffcc00; }
+        #game-ui { display: none; position: absolute; top: 20px; left: 20px; z-index: 10; background: rgba(0,0,0,0.8); padding: 20px; border-radius: 15px; border: 1px solid #333; width: 220px; }
+        .bar { background: #111; height: 8px; border-radius: 4px; margin: 8px 0; overflow: hidden; }
+        .fill { height: 100%; transition: width 0.3s; }
+        #water-fill { background: #00d4ff; }
+        #xp-fill { background: #ffcc00; }
+        #level { position: absolute; top: 20px; right: 30px; font-size: 50px; opacity: 0.1; font-weight: 900; pointer-events: none; }
+        canvas { display: block; cursor: crosshair; }
+    </style>
+</head>
+<body>
+
+<div id="cinema-screen"><div id="cinema-msg" class="cinema-text"></div></div>
+<div id="splash-screen"><div id="logo">JSP GAMES</div></div>
+<div id="home-screen" style="display: none; opacity: 0;">
+    <h1 style="margin-bottom: 40px; letter-spacing: 5px;">FLORAL LEGACY</h1>
+    <button class="btn-start" onclick="startGame()">COMMENCER</button>
+    <p id="save-info" style="margin-top: 20px; font-size: 12px; opacity: 0.5;"></p>
+</div>
+
+<div id="game-ui">
+    <div style="font-size: 11px; opacity: 0.7;">RÉSERVE D'EAU</div>
+    <div class="bar"><div id="water-fill" class="fill"></div></div>
+    <div style="font-size: 11px; opacity: 0.7;">EXPÉRIENCE</div>
+    <div class="bar"><div id="xp-fill" class="fill"></div></div>
+    <div id="material-name" style="font-size: 14px; color: #00d4ff; font-weight: bold; margin-top: 5px;">Monde : Feuille</div>
+    <div id="target-info" style="font-size: 10px; color: #ffcc00; margin-top: 5px;">Objectif : Niv. 5</div>
+</div>
+
+<div id="prestige-panel">
+    <button class="btn-prestige" onclick="triggerPrestige()">ÉVOLUER LE MONDE</button>
+</div>
+
+<div id="level">NIV. <span id="lvl-txt">1</span></div>
+<canvas id="gardenCanvas"></canvas>
+
+<script>
+// --- SYSTEME AUDIO ZEN ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function playNote(freq, type, duration, vol) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+}
+
+function playZenAmbience() {
+    const nodes = [220, 330, 440, 660];
+    setInterval(() => {
+        if(gameRunning) playNote(nodes[Math.floor(Math.random()*nodes.length)], 'sine', 4, 0.02);
+    }, 3000);
+}
+
+// --- LOGIQUE JEU ---
+const canvas = document.getElementById("gardenCanvas");
+const ctx = canvas.getContext("2d");
+canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+
+const materials = ["Feuille", "Bois", "Pierre", "Fer", "Acier", "Diamant", "Obsidienne", "Éther"];
+let water = 60, xp = 0, level = 1, worlds = 0, plants = [], clouds = [], stars = [], gameRunning = false;
+let goldenSeed = { x: 0, y: 0, active: false, landed: false }, finalFlower = { active: false, waterClicks: 0, targetClicks: 0, openFactor: 0 };
+
+function initStars() { stars = []; for(let i=0; i<100; i++) stars.push({ x: Math.random()*canvas.width, y: Math.random()*canvas.height*0.6, s: Math.random()*2 }); }
+const mountains = [{ x: 200, h: 250, color: "#08081a" }, { x: canvas.width/2, h: 400, color: "#050515" }, { x: canvas.width - 200, h: 300, color: "#030310" }];
+
+function drawTree() {
+    let target = 5 * Math.pow(2, worlds); if (level < (target - 3)) return;
+    let x = canvas.width / 2, y = canvas.height - 60, sway = Math.sin(Date.now() * 0.001) * 8;
+    let stage = level - (target - 3), treeH = stage === 1 ? 80 : (stage === 2 ? 180 : 320), thickness = stage === 1 ? 8 : (stage === 2 ? 20 : 35);
+    ctx.save(); ctx.lineCap = "round"; ctx.strokeStyle = "#1a0f05"; ctx.lineWidth = thickness;
+    ctx.beginPath(); ctx.moveTo(x, y + 5); ctx.quadraticCurveTo(x + sway, y - treeH / 2, x + sway * 1.5, y - treeH); ctx.stroke();
+    if (stage >= 2) {
+        ctx.lineWidth = thickness / 2.5;
+        ctx.beginPath(); ctx.moveTo(x + sway * 0.5, y - treeH * 0.4); ctx.quadraticCurveTo(x - 60 + sway, y - treeH * 0.6, x - 80 + sway * 1.2, y - treeH * 0.85); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x + sway * 0.6, y - treeH * 0.5); ctx.quadraticCurveTo(x + 60 + sway, y - treeH * 0.7, x + 80 + sway * 1.3, y - treeH * 0.95); ctx.stroke();
+    }
+    if (stage >= 3) {
+        ctx.shadowBlur = 30; ctx.shadowColor = "#00ff88"; ctx.fillStyle = "rgba(0, 100, 50, 0.8)";
+        const clusters = [{dx: sway * 1.5, dy: -treeH, r: 70}, {dx: -80 + sway * 1.2, dy: -treeH * 0.85, r: 55}, {dx: 80 + sway * 1.3, dy: -treeH * 0.95, r: 55}, {dx: -30 + sway * 1.4, dy: -treeH - 30, r: 60}];
+        clusters.forEach(c => { ctx.beginPath(); ctx.arc(x + c.dx, y + c.dy, c.r, 0, Math.PI * 2); ctx.fill(); });
+        if (level >= target && !goldenSeed.active && !finalFlower.active) { goldenSeed.active = true; goldenSeed.x = x + sway * 1.5; goldenSeed.y = y - treeH; }
+    }
+    ctx.restore();
+}
+
+function drawGoldenSeed() {
+    if (!goldenSeed.active) return;
+    if (goldenSeed.y < canvas.height - 70) goldenSeed.y += 1.5; else goldenSeed.landed = true;
+    ctx.save(); ctx.shadowBlur = 20; ctx.shadowColor = "#ffcc00"; ctx.fillStyle = "#ffcc00";
+    ctx.beginPath(); ctx.ellipse(goldenSeed.x, goldenSeed.y, 8, 12, 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
+}
+
+function drawFinalFlower() {
+    if (!finalFlower.active) return;
+    let x = canvas.width / 2, y = canvas.height - 60, growth = Math.min(1, finalFlower.waterClicks / finalFlower.targetClicks);
+    if (finalFlower.waterClicks >= finalFlower.targetClicks && finalFlower.openFactor < 1) {
+        if(finalFlower.openFactor === 0) playNote(110, 'sine', 5, 0.1); // Son de gong d'ouverture
+        finalFlower.openFactor += 0.005;
+        document.getElementById('prestige-panel').style.display = 'block';
+        setTimeout(() => document.getElementById('prestige-panel').style.opacity = "1", 100);
+    }
+    ctx.save(); ctx.translate(x, y); ctx.shadowBlur = 30; ctx.shadowColor = "#ffcc00"; ctx.fillStyle = "#ffcc00";
+    ctx.strokeStyle = "#1a331a"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0, -60 * growth); ctx.stroke();
+    if (growth > 0) {
+        ctx.translate(0, -60 * growth);
+        let angleOffset = (finalFlower.openFactor * Math.PI / 3);
+        for(let i=0; i<8; i++) {
+            ctx.save(); ctx.rotate((Math.PI/4) * i + angleOffset * Math.sin(i));
+            ctx.beginPath(); ctx.ellipse(15 + (finalFlower.openFactor * 20), 0, 15, 8, 0, 0, Math.PI*2); ctx.fill(); ctx.restore();
+        }
+    }
+    ctx.restore();
+}
+
+class Plant {
+    constructor(x) {
+        this.x = x; this.y = canvas.height - 60; this.h = 0;
+        this.maxH = (level >= 2) ? 160 : 120;
+        this.hue = (level === 5) ? 280 : (level >= 6 ? 0 : Math.random()*360);
+        this.isMature = false; this.growthSpeed = 0.4 + (worlds * 0.15);
+        this.soundPlayed = false;
+    }
+    update() { 
+        if (water > 0 && this.h < this.maxH) { this.h += this.growthSpeed; water -= 0.03; } 
+        else if (this.h >= this.maxH) { 
+            this.isMature = true; 
+            if(!this.soundPlayed) { playNote(880, 'sine', 0.5, 0.05); this.soundPlayed = true; } // Carillon de maturité
+        } 
+    }
+    draw() {
+        let sway = Math.sin(Date.now()*0.002 + this.x)*5; ctx.strokeStyle = "#1a331a"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(this.x, this.y); ctx.quadraticCurveTo(this.x + sway, this.y - this.h/2, this.x + sway, this.y - this.h); ctx.stroke();
+        if (this.h > 60) {
+            ctx.save(); ctx.translate(this.x + sway, this.y - this.h); ctx.scale(Math.min(1, (this.h-60)/(this.maxH-60)), Math.min(1, (this.h-60)/(this.maxH-60)));
+            ctx.shadowBlur = 15; ctx.shadowColor = `hsla(${this.hue}, 100%, 50%, 0.8)`; ctx.fillStyle = `hsla(${this.hue}, 80%, 60%, 0.9)`;
+            if (level === 4) { ctx.beginPath(); ctx.moveTo(-10, 0); ctx.quadraticCurveTo(-15, -25, 0, -35); ctx.quadraticCurveTo(15, -25, 10, 0); ctx.fill(); }
+            else if (level === 5) { for(let i=0; i<5; i++) { ctx.rotate(Math.PI*2/5); ctx.beginPath(); ctx.ellipse(8, 0, 8, 5, 0, 0, Math.PI*2); ctx.fill(); } }
+            else if (level >= 6) { for(let i=0; i<8; i++) { ctx.rotate(Math.PI/4); ctx.beginPath(); ctx.ellipse(10 - i, 0, 12 - i, 7, 0, 0, Math.PI*2); ctx.fill(); } }
+            else { for(let i=0; i<5; i++) { ctx.rotate(Math.PI*2/5); ctx.beginPath(); ctx.moveTo(0,0); ctx.bezierCurveTo(-15, -20, 15, -20, 0, 0); ctx.fill(); } }
+            ctx.restore();
+        }
+    }
+}
+
+canvas.addEventListener("mousedown", (e) => {
+    if(!gameRunning) return;
+    if (goldenSeed.active && goldenSeed.landed && Math.hypot(e.clientX - goldenSeed.x, e.clientY - goldenSeed.y) < 30) {
+        playNote(440, 'sine', 1, 0.1); goldenSeed.active = false; finalFlower.active = true; finalFlower.waterClicks = 0;
+        finalFlower.targetClicks = 5 * Math.pow(2, worlds); return;
+    }
+    if (finalFlower.active && Math.hypot(e.clientX - canvas.width/2, e.clientY - (canvas.height-100)) < 60) {
+        if (finalFlower.waterClicks < finalFlower.targetClicks) { playNote(600 + finalFlower.waterClicks*20, 'sine', 0.2, 0.05); finalFlower.waterClicks++; } return;
+    }
+    for (let i=clouds.length-1; i>=0; i--) { 
+        if (Math.hypot(e.clientX-clouds[i].x, e.clientY-clouds[i].y) < clouds[i].w/2) { 
+            playNote(1200, 'triangle', 0.1, 0.05); water = Math.min(100 + (worlds*20), water+25); clouds.splice(i, 1); return; 
+        } 
+    }
+    for (let i=plants.length-1; i>=0; i--) {
+        let p = plants[i];
+        if (p.isMature && Math.hypot(e.clientX-p.x, e.clientY-(p.y-p.h)) < 40) { 
+            playNote(1000, 'sine', 0.1, 0.03); xp += Math.max(5, Math.floor(((level >= 3) ? 50 : 34) / (worlds + 1))); 
+            plants.splice(i, 1); if(xp >= 100) { xp=0; level++; playNote(1500, 'sine', 0.8, 0.05); } return; 
+        }
+    }
+    if (water > 15 && e.clientY > canvas.height-100) { playNote(300, 'sine', 0.1, 0.02); plants.push(new Plant(e.clientX)); }
+});
+
+function triggerPrestige() {
+    gameRunning = false; playNote(50, 'sine', 3, 0.2);
+    const cinema = document.getElementById('cinema-screen');
+    worlds++; cinema.style.display = 'flex'; document.getElementById('cinema-msg').innerText = "Naissance du monde : " + (materials[worlds] || "Inconnu");
+    setTimeout(() => {
+        cinema.style.display = 'none'; level = 1; xp = 0; water = 60 + (worlds * 10);
+        plants = []; clouds = []; goldenSeed = { active: false, landed: false }; finalFlower = { active: false, openFactor: 0 };
+        document.getElementById('prestige-panel').style.display = 'none'; document.getElementById('prestige-panel').style.opacity = '0';
+        initStars(); gameRunning = true; animate();
+    }, 3000);
+}
+
+function startGame() { 
+    audioCtx.resume(); playZenAmbience();
+    document.getElementById('home-screen').style.opacity = "0"; 
+    setTimeout(() => { document.getElementById('home-screen').style.display = "none"; document.getElementById('game-ui').style.display = "block"; gameRunning = true; animate(); }, 800); 
+}
+
+window.onload = () => { 
+    const s = localStorage.getItem('floralLegacyUltimateRitualAudio');
+    if(s) { const d = JSON.parse(s); water = d.water; xp = d.xp; level = d.level; worlds = d.worlds || 0; document.getElementById('save-info').innerText = `Monde ${materials[worlds]} - Niv ${level}`; }
+    initStars(); setTimeout(() => { document.getElementById('splash-screen').style.opacity = "0"; setTimeout(() => { document.getElementById('splash-screen').style.display = "none"; document.getElementById('home-screen').style.display = "flex"; setTimeout(() => document.getElementById('home-screen').style.opacity = "1", 50); }, 800); }, 1500); 
+};
+
+function animate() {
+    if(!gameRunning) return;
+    let target = 5 * Math.pow(2, worlds);
+    ctx.fillStyle = `hsl(${240 + (worlds * 30)}, 40%, 4%)`; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "white"; stars.forEach(s => ctx.fillRect(s.x, s.y, s.s, s.s));
+    mountains.forEach(m => { ctx.fillStyle = m.color; ctx.beginPath(); ctx.moveTo(m.x-500, canvas.height); ctx.lineTo(m.x, canvas.height-m.h); ctx.lineTo(m.x+500, canvas.height); ctx.fill(); });
+    drawTree(); drawGoldenSeed(); drawFinalFlower();
+    if (Math.random() < 0.008) clouds.push({ x: -200, y: 40+Math.random()*80, w: 120+Math.random()*80, speed: 0.5+Math.random(), draw() { ctx.fillStyle = "rgba(255, 255, 255, 0.1)"; ctx.beginPath(); ctx.ellipse(this.x, this.y, this.w/2, 20, 0, 0, Math.PI*2); ctx.fill(); } });
+    clouds.forEach((c, i) => { c.x += c.speed; c.draw(); if (c.x > canvas.width + 200) clouds.splice(i, 1); });
+    ctx.fillStyle = "#02020a"; ctx.fillRect(0, canvas.height - 60, canvas.width, 60);
+    plants.forEach(p => { p.update(); p.draw(); });
+    document.getElementById("water-fill").style.width = (water / (100 + worlds*20) * 100) + "%";
+    document.getElementById("xp-fill").style.width = xp + "%";
+    document.getElementById("lvl-txt").innerText = level;
+    document.getElementById("material-name").innerText = "Monde : " + (materials[worlds] || "Mystère");
+    document.getElementById("target-info").innerText = finalFlower.active ? `RITUEL D'ÉCLOSION (${finalFlower.waterClicks}/${finalFlower.targetClicks})` : `Objectif : Niv. ${target}`;
+    localStorage.setItem('floralLegacyUltimateRitualAudio', JSON.stringify({water, xp, level, worlds}));
+    requestAnimationFrame(animate);
+}
+</script>
+</body>
+</html>
